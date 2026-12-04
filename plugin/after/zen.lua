@@ -5,10 +5,17 @@
 
 local M = {}
 
+local TEXT_WIDTH = 80
+local NOTIFY = false -- notifications flash the cmdline when cmdheight=0
+
+local api = vim.api
+
 local _state = {}
 local _active = false
+local _center = nil
+local _pads = {}
 
--- Window-local options (saved/restored per-window via vim.wo)
+-- Window-local options (saved/restored on the writing window)
 local WIN_OPTS = {
   'number',
   'relativenumber',
@@ -17,17 +24,43 @@ local WIN_OPTS = {
   'cursorline',
   'colorcolumn',
   'statusline',
+  'wrap',
+  'linebreak',
+  'breakindent',
 }
 
--- Global options (saved/restored via vim.o)
+-- Global options
 local GLOBAL_OPTS = {
-  -- 'laststatus',
-  'showmode',
   'ruler',
   'showcmd',
-  -- 'cmdheight',
+  'cmdheight',
   'showtabline',
+  'equalalways',
+  'fillchars',
 }
+
+-- Run fn with all autocmds suppressed so plugins don't redraw mid-layout
+local function quiet(fn)
+  local saved = vim.o.eventignore
+  vim.o.eventignore = 'all'
+  local ok, err = pcall(fn)
+  vim.o.eventignore = saved
+  if not ok then
+    error(err)
+  end
+end
+
+local function set_wo(win, k, v)
+  api.nvim_set_option_value(k, v, { scope = 'local', win = win })
+end
+
+local function get_wo(win, k)
+  return api.nvim_get_option_value(k, { scope = 'local', win = win })
+end
+
+local function valid(win)
+  return win ~= nil and api.nvim_win_is_valid(win)
+end
 
 local function save_state()
   _state = {}
@@ -35,7 +68,7 @@ local function save_state()
     _state[k] = vim.o[k]
   end
   for _, k in ipairs(WIN_OPTS) do
-    _state[k] = vim.wo[k]
+    _state[k] = get_wo(_center, k)
   end
 end
 
@@ -43,99 +76,144 @@ local function restore_state()
   for _, k in ipairs(GLOBAL_OPTS) do
     vim.o[k] = _state[k]
   end
+  local win = api.nvim_get_current_win()
   for _, k in ipairs(WIN_OPTS) do
-    vim.wo[k] = _state[k]
+    set_wo(win, k, _state[k])
   end
 end
 
--- Create a transparent padding window on the given side
+local function calc_pad()
+  -- 2 columns are taken by the vertical separators
+  return math.floor((vim.o.columns - TEXT_WIDTH - 2) / 2)
+end
+
+-- Create a blank padding window beside the writing window.
+-- Never focuses it, never runs :enew, fires no autocmds.
 local function make_pad_win(side, width)
-  vim.cmd(side == 'left' and 'leftabove vsplit' or 'rightbelow vsplit')
-  vim.cmd 'enew'
-  local win = vim.api.nvim_get_current_win()
-  local buf = vim.api.nvim_get_current_buf()
-
-  vim.bo[buf].buftype = 'nofile'
+  local buf = api.nvim_create_buf(false, true) -- unlisted scratch buffer
   vim.bo[buf].bufhidden = 'wipe'
-  vim.bo[buf].buflisted = false
-  vim.bo[buf].swapfile = false
+  vim.bo[buf].modifiable = false
 
-  vim.wo[win].number = false
-  vim.wo[win].relativenumber = false
-  vim.wo[win].signcolumn = 'no'
-  vim.wo[win].foldcolumn = '0'
-  vim.wo[win].cursorline = false
-  vim.wo[win].colorcolumn = ''
-  vim.wo[win].statusline = ' '
-  vim.wo[win].winfixwidth = true
+  local win = api.nvim_open_win(buf, false, {
+    split = side, -- 'left' | 'right'
+    win = _center,
+    width = width,
+    noautocmd = true,
+  })
 
-  vim.api.nvim_win_set_width(win, width)
+  set_wo(win, 'number', false)
+  set_wo(win, 'relativenumber', false)
+  set_wo(win, 'signcolumn', 'no')
+  set_wo(win, 'foldcolumn', '0')
+  set_wo(win, 'cursorline', false)
+  set_wo(win, 'colorcolumn', '')
+  set_wo(win, 'statusline', ' ')
+  set_wo(win, 'winfixwidth', true)
+  set_wo(
+    win,
+    'winhighlight',
+    'Normal:Normal,EndOfBuffer:Normal,StatusLine:Normal,StatusLineNC:Normal,WinSeparator:Normal,VertSplit:Normal'
+  )
   return win
+end
+
+local function close_pads()
+  for _, win in pairs(_pads) do
+    if valid(win) then
+      pcall(api.nvim_win_close, win, true)
+    end
+  end
+  _pads = {}
+end
+
+local function build_pads(pad)
+  if pad <= 0 then
+    return
+  end
+  _pads.left = make_pad_win('left', pad)
+  _pads.right = make_pad_win('right', pad)
+  -- focus never left _center, so no cursor juggling needed
 end
 
 function M.enter()
   if _active then
     return
-  end -- guard: no double-enter / state corruption
-
-  save_state()
-
-  -- Strip all UI chrome (global options)
-  -- vim.o.laststatus = 0
-  vim.o.showmode = false
-  vim.o.ruler = false
-  vim.o.showcmd = false
-  vim.o.cmdheight = 0
-  vim.o.showtabline = 0
-
-  -- Strip UI chrome (window-local options)
-  vim.wo.number = false
-  vim.wo.relativenumber = false
-  vim.wo.signcolumn = 'no'
-  vim.wo.foldcolumn = '0'
-  vim.wo.cursorline = false
-  vim.wo.colorcolumn = ''
-  vim.wo.statusline = '%f'
-
-  -- Close every other split; keep only the writing window
-  vim.cmd 'only'
-
-  -- Center the buffer with blank padding windows (target width = 80)
-  local pad = math.floor((vim.o.columns - 80) / 2)
-  if pad > 0 then
-    local center_win = vim.api.nvim_get_current_win()
-    make_pad_win('left', pad)
-    vim.api.nvim_set_current_win(center_win)
-    make_pad_win('right', pad)
-    vim.api.nvim_set_current_win(center_win)
   end
 
-  -- Soft-wrap for comfortable prose writing
-  vim.wo.wrap = true
-  vim.wo.linebreak = true
-  vim.wo.breakindent = true
+  _center = api.nvim_get_current_win()
+  save_state()
+
+  quiet(function()
+    vim.o.equalalways = false
+    vim.o.ruler = false
+    vim.o.showcmd = false
+    vim.o.showtabline = 0
+    vim.opt.fillchars:append { vert = ' ', eob = ' ' }
+
+    set_wo(_center, 'number', false)
+    set_wo(_center, 'relativenumber', false)
+    set_wo(_center, 'signcolumn', 'no')
+    set_wo(_center, 'foldcolumn', '0')
+    set_wo(_center, 'cursorline', false)
+    set_wo(_center, 'colorcolumn', '')
+    set_wo(_center, 'statusline', '%f')
+    set_wo(_center, 'wrap', true)
+    set_wo(_center, 'linebreak', true)
+    set_wo(_center, 'breakindent', true)
+
+    -- Close every other split; keep only the writing window
+    vim.cmd 'only'
+
+    build_pads(calc_pad())
+
+    -- Last, so the cmdline doesn't resize mid-layout
+    vim.o.cmdheight = 0
+  end)
 
   _active = true
-  vim.notify('Zen mode ON', vim.log.levels.INFO)
+  if NOTIFY then
+    vim.notify('Zen mode ON', vim.log.levels.INFO)
+  end
+end
+
+-- Adjust padding in place (no teardown) — used on terminal resize
+function M.relayout()
+  if not _active then
+    return
+  end
+  if not valid(_center) then
+    return
+  end
+  quiet(function()
+    local pad = calc_pad()
+    if pad > 0 and valid(_pads.left) and valid(_pads.right) then
+      api.nvim_win_set_width(_pads.left, pad)
+      api.nvim_win_set_width(_pads.right, pad)
+    else
+      close_pads()
+      build_pads(pad)
+    end
+  end)
 end
 
 function M.exit()
   if not _active then
     return
-  end -- guard: no exit before enter
+  end
 
-  -- Close padding windows; keep only the writing window
-  vim.cmd 'only'
-
-  restore_state()
-
-  -- Reset prose-wrap (not tracked in _state, reset to nvim defaults)
-  vim.wo.wrap = false
-  vim.wo.linebreak = false
-  vim.wo.breakindent = false
+  quiet(function()
+    close_pads() -- by id, so we never close the writing window by accident
+    if valid(_center) then
+      api.nvim_set_current_win(_center)
+    end
+    restore_state()
+  end)
 
   _active = false
-  vim.notify('Zen mode OFF', vim.log.levels.INFO)
+  _center = nil
+  if NOTIFY then
+    vim.notify('Zen mode OFF', vim.log.levels.INFO)
+  end
 end
 
 function M.toggle()
@@ -150,17 +228,12 @@ function M.is_active()
   return _active
 end
 
--- <leader>z to toggle
 vim.keymap.set('n', '<leader>z', M.toggle, { desc = 'Toggle Zen mode' })
 
--- Re-center automatically when the terminal is resized
+-- Re-center on terminal resize without rebuilding everything
 vim.api.nvim_create_autocmd('VimResized', {
-  callback = function()
-    if _active then
-      M.exit()
-      M.enter()
-    end
-  end,
+  group = vim.api.nvim_create_augroup('ZenMode', { clear = true }),
+  callback = M.relayout,
 })
 
 return M
