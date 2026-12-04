@@ -8,6 +8,7 @@ local opt = vim.opt
 opt.autoindent = true
 opt.breakindent = true
 opt.clipboard = 'unnamedplus'
+opt.cmdheight = 0
 opt.completeopt = { 'noselect', 'fuzzy', 'menuone' }
 opt.cursorline = true
 opt.expandtab = true
