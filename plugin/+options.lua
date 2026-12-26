@@ -1,37 +1,33 @@
-local g = vim.g
+vim.g.mapleader = ' '
+vim.g.maplocalleader = ' '
 
-g.mapleader = ' '
-g.maplocalleader = ' '
-
-local opt = vim.opt
-
-opt.autoindent = true
-opt.breakindent = true
-opt.clipboard = 'unnamedplus'
-opt.cmdheight = 0
-opt.completeopt = { 'noselect', 'fuzzy', 'menuone' }
-opt.cursorline = true
-opt.expandtab = true
-opt.ignorecase = true -- Unless \C
-opt.inccommand = 'split'
-opt.laststatus = 3
-opt.list = true
-opt.listchars = { tab = '» ', trail = '·', nbsp = '␣' }
-opt.mouse = 'a'
-opt.number = true
-opt.scrolloff = 10
-opt.shiftwidth = 4
-opt.signcolumn = 'yes'
-opt.smartcase = true
-opt.smartindent = true
-opt.softtabstop = 4
-opt.splitbelow = true
-opt.splitright = true
-opt.tabstop = 4
-opt.timeoutlen = 300
-opt.undofile = true
-opt.updatetime = 250
-opt.winborder = 'rounded'
+vim.o.autoindent = true
+vim.o.breakindent = true
+vim.o.clipboard = 'unnamedplus'
+vim.o.cmdheight = 0
+vim.o.completeopt = { 'noselect', 'fuzzy', 'menuone' }
+vim.o.cursorline = true
+vim.o.expandtab = true
+vim.o.ignorecase = true -- Unless \C
+vim.o.inccommand = 'split'
+vim.o.laststatus = 3
+vim.o.list = true
+vim.o.listchars = { tab = '» ', trail = '·', nbsp = '␣' }
+vim.o.mouse = 'a'
+vim.o.number = true
+vim.o.scrolloff = 10
+vim.o.shiftwidth = 4
+vim.o.signcolumn = 'yes'
+vim.o.smartcase = true
+vim.o.smartindent = true
+vim.o.softtabstop = 4
+vim.o.splitbelow = true
+vim.o.splitright = true
+vim.o.tabstop = 4
+vim.o.timeoutlen = 300
+vim.o.undofile = true
+vim.o.updatetime = 250
+vim.o.winborder = 'rounded'
 
 vim.diagnostic.config {
   signs = {
